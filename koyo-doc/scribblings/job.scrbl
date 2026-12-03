@@ -89,25 +89,34 @@ there are workers available to execute them.
          #:grammar ([args (code:line arg-id ...)
                           (code:line arg-id ... @#,racketparenfont{.} rest-id)]
                     [option (code:line #:queue queue-name)
-                            (code:line #:priority priority)])
+                            (code:line #:priority priority)
+                            (code:line #:store-result? store-result?)])
          #:contracts ([queue-name string?]
-                      [priority exact-nonnegative-integer?])]{
+                      [priority exact-nonnegative-integer?]
+                      [store-result? boolean?])]{
 
-  Binds a function to @racket[id] that enqueues an asynchronous job
-  when applied.  The arguments passed to each job must be
-  @racket[prop:serializable].  When the job is picked up by a worker,
-  its arguments are deserialized and its body is executed.
+  Binds @racket[id] to a procedure that enqueues an asynchronous
+  job when applied. The arguments passed to each job must be
+  @racket[prop:serializable]. When the job is picked up by a worker, its
+  arguments are deserialized and its body is executed.
 
   The @racket[queue-name] option controls which queue the jobs are
-  enqueued to.  If not supplied, it defaults to @racket["default"].
+  enqueued to. If not supplied, it defaults to @racket["default"].
 
-  The @racket[priority] option controls what the priority of each job
-  is within the queue.  Zero is the highest priority.  If not
-  supplied, this option defaults to @racket[50].
+  The @racket[priority] option controls what the priority of each job is
+  within the queue. Zero is the highest priority. If not supplied, this
+  option defaults to @racket[50].
+
+  When the @racket[store-result?] option is @racket[#t], the job's
+  return values are saved to the database. The return values must be
+  serializable. Pass a job's id to @racket[get-job-result] to retrieve
+  its result.
 
   When a job is executed synchronously, its result is always
   @racket[#f], otherwise its result is the id of the job in the
   @tt{koyo_jobs} table.
+
+  @history[#:changed "0.55" @elem{Added the @racket[#:store-result?] option.}]
 }
 
 @defform[(retry!)]{
@@ -128,6 +137,17 @@ there are workers available to execute them.
    (+minutes (now/moment) 5)
    (say-hello "Bogdan"))
   ]
+}
+
+@defproc[(get-job-result [job-id id/c]
+                         [pending-result (-> any) (lambda () (error ...))]) any]{
+  Looks up the result of the job with id @racket[job-id]. If the
+  job hasn't finished running yet, returns the result of applying
+  @racket[pending-result]. Raises an error if the job has finished
+  successfully but hasn't stored a result. Raises an error if the job
+  failed and isn't being retried.
+
+  @history[#:added "0.55"]
 }
 
 

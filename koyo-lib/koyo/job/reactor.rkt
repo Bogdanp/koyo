@@ -103,15 +103,24 @@
                             (log-status j "job failed~n  error: ~a" (exn-message e))
                             (with-handlers ([exn:fail? log-update-error])
                               (broker-mark-failed! broker id)))])
+           (define the-job (lookup (format "~a.~a" queue name)))
            (define meta (job-metadata id queue name attempts))
-           (define proc (job-proc (lookup (format "~a.~a" queue name))))
-           (apply
-            keyword-apply
-            (middleware meta proc)
-            (deserialize arguments))
+           (define proc (job-proc the-job))
+           (define data
+             (call-with-values
+              (lambda ()
+                (apply
+                 keyword-apply
+                 (middleware meta proc)
+                 (deserialize arguments)))
+              (lambda res-values
+                (and (job-store-result? the-job)
+                     (serialize res-values)))))
            (log-status j "job suceeded")
            (with-handlers ([exn:fail? log-update-error])
-             (broker-mark-done! broker id)))))))
+             (if (job-store-result? the-job)
+                 (broker-mark-done+store! broker id data)
+                 (broker-mark-done! broker id))))))))
   (~> (&state-idle st (sub1 idle))
       (&state-promises (cons promise promises))))
 

@@ -28,6 +28,17 @@
 (define-job (add x y)
   (+ x y))
 
+(define add+store-ready (make-semaphore))
+
+(define-job (add+store x y)
+  #:store-result? #t
+  (semaphore-wait add+store-ready)
+  (+ x y))
+
+(define-job (store-multiple . args)
+  #:store-result? #t
+  (apply values args))
+
 (define-job (publish message)
   (async-channel-put messages message))
 
@@ -68,7 +79,9 @@
 
      (test-case "jobs can be executed synchronously"
        (parameterize ([execute-jobs-synchronously? #t])
-         (check-false (add 1 2))))
+         (check-false (add 1 2))
+         (semaphore-post add+store-ready)
+         (check-false (add+store 1 2))))
 
      (test-case "jobs can be {en,de}queued"
        (parameterize ([current-broker broker])
@@ -139,7 +152,43 @@
      (test-case "jobs can be scheduled recursively"
        (parameterize ([current-broker broker])
          (recursive 1))
-       (check-not-false (sync/timeout 60 recursive-done)))))))
+       (check-not-false (sync/timeout 60 recursive-done)))
+
+     (test-case "jobs can store individual values"
+       (parameterize ([current-broker broker])
+         (define id (add+store 1 2))
+         (check-exn
+          #rx"result pending"
+          (λ () (get-job-result id)))
+         (semaphore-post add+store-ready)
+         (check-equal? (poll-job-result id) 3)))
+
+     (test-case "jobs can store multiple values"
+       (parameterize ([current-broker broker])
+         (define id (store-multiple 1 2 3))
+         (define-values (a b c)
+           (poll-job-result id))
+         (check-equal? a 1)
+         (check-equal? b 2)
+         (check-equal? c 3)))))))
+
+(define (poll-job-result id [timeout 5])
+  (define pending (gensym))
+  (define deadline
+    (+ (current-inexact-monotonic-milliseconds)
+       (* timeout 1000)))
+  (let loop ()
+    (when ((current-inexact-monotonic-milliseconds) . > . deadline)
+      (fail "deadline exceeded"))
+    (call-with-values
+     (lambda ()
+       (get-job-result id (λ () pending)))
+     (match-lambda*
+       [(list (== pending))
+        (sleep 0.05)
+        (loop)]
+       [res-values
+        (apply values res-values)]))))
 
 (module+ test
   (require rackunit/text-ui)

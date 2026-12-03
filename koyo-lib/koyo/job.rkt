@@ -12,6 +12,7 @@
  job?
  retry!
  schedule-at
+ get-job-result
 
  current-broker
  make-broker

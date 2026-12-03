@@ -3,6 +3,7 @@
 (require component
          db
          racket/contract/base
+         racket/match
          racket/sequence
          "../database.rkt"
          "query.rkt"
@@ -21,11 +22,13 @@
  broker-dequeue!
  broker-requeue!
  broker-mark-done!
+ broker-mark-done+store!
  broker-mark-failed!
  broker-mark-for-retry!
  broker-perform-maintenance!
  broker-register-worker!
- broker-unregister-worker!)
+ broker-unregister-worker!
+ broker-lookup-job-result)
 
 (struct broker (database)
   #:transparent
@@ -72,6 +75,10 @@
   (with-database-connection [conn (broker-database b)]
     (query-exec conn mark-done-stmt id)))
 
+(define (broker-mark-done+store! b id data)
+  (with-database-connection [conn (broker-database b)]
+    (query-exec conn mark-done-and-store-result-stmt id data)))
+
 (define (broker-mark-failed! b id)
   (with-database-connection [conn (broker-database b)]
     (query-exec conn mark-failed-stmt id)))
@@ -94,6 +101,15 @@
 (define (broker-unregister-worker! b id)
   (with-database-connection [conn (broker-database b)]
     (query-exec conn unregister-worker-stmt id)))
+
+(define (broker-lookup-job-result who b id pending-result)
+  (match (with-database-connection [conn (broker-database b)]
+           (query-row conn lookup-job-result-stmt id))
+    [#f (error who "job not found")]
+    [(vector (or "ready" "running") _) (pending-result)]
+    [(vector "failed" _) (error who "job failed")]
+    [(vector "done" (? sql-null?)) (error who "job did not store a result")]
+    [(vector "done" data) (apply values (deserialize data))]))
 
 
 ;; for the admin ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
